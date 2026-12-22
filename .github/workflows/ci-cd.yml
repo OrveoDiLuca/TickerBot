@@ -27,9 +27,9 @@ jobs:
       - run: npm run lint
       - run: npm run build # tsc -b && vite build
 
-  # ---------- CI: Backend (rápido) ----------
+  # ---------- CI: Backend ----------
   backend:
-    name: Backend (ruff + compile)
+    name: Backend (ruff + pytest)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -39,10 +39,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11" # la misma que el Dockerfile
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
       - run: pip install ruff
       - name: Ruff (solo errores graves de sintaxis y nombres no definidos)
         run: ruff check --select E9,F63,F7,F82 .
       - run: python -m compileall -q .
+      - run: pip install -r requirements-dev.txt
+      - name: Tests (APIs externas simuladas, no necesita claves)
+        run: pytest
 
   # ---------- CI: Imagen Docker + smoke test ----------
   docker:
