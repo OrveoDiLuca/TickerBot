@@ -6,7 +6,7 @@ services:
     dockerContext: .
     plan: free
     healthCheckPath: /health
-    autoDeploy: true
+    autoDeploy: false # el deploy lo dispara GitHub Actions cuando pasa el CI
     envVars:
       - key: GROQ_API_KEY
         sync: false

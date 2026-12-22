@@ -1,0 +1,90 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# En un PR, un push nuevo cancela la ejecución anterior. En main nunca se cancela.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # ---------- CI: Frontend ----------
+  frontend:
+    name: Frontend (lint + build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build # tsc -b && vite build
+
+  # ---------- CI: Backend (rápido) ----------
+  backend:
+    name: Backend (ruff + compile)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11" # la misma que el Dockerfile
+      - run: pip install ruff
+      - name: Ruff (solo errores graves de sintaxis y nombres no definidos)
+        run: ruff check --select E9,F63,F7,F82 .
+      - run: python -m compileall -q .
+
+  # ---------- CI: Imagen Docker + smoke test ----------
+  docker:
+    name: Docker (build + /health)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: tickerbot-api:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Arrancar el contenedor y comprobar /health
+        run: |
+          docker run -d --name api -p 10000:10000 \
+            -e GROQ_API_KEY=dummy -e FINNHUB_API_KEY=dummy \
+            tickerbot-api:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:10000/health; then exit 0; fi
+            sleep 2
+          done
+          echo "El contenedor no respondió en /health"
+          docker logs api
+          exit 1
+
+  # ---------- CD: Backend en Render ----------
+  deploy-backend:
+    name: Deploy backend (Render)
+    needs: [frontend, backend, docker]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Disparar el deploy hook de Render
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
+            echo "::error::Falta el secret RENDER_DEPLOY_HOOK_URL"
+            exit 1
+          fi
+          curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL"
