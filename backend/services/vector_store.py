@@ -1,5 +1,6 @@
 import re
 import math
+import zlib
 from collections import Counter
 from pathlib import Path
 import chromadb
@@ -25,7 +26,8 @@ class LightweightEmbeddingFunction(EmbeddingFunction):
             tf = Counter(tokens)
             total = len(tokens) or 1
             for term, count in tf.items():
-                idx = hash(term) % VECTOR_SIZE
+                # crc32 y no hash(): hash() cambia en cada arranque y los vectores se guardan en disco
+                idx = zlib.crc32(term.encode()) % VECTOR_SIZE
                 vec[idx] += count / total
             norm = math.sqrt(sum(v * v for v in vec)) or 1.0
             result.append([v / norm for v in vec])
@@ -50,6 +52,12 @@ def _get_client():
     return _client
 
 
+def _collection_name(ticker: str) -> str:
+    # v2: las colecciones "10k_*" tienen vectores hechos con hash() y no sirven.
+    # Si cambia la forma de calcular los vectores, hay que subir la versión.
+    return f"10k_v2_{ticker.lower()}"
+
+
 def chunk_text(text: str, chunk_size: int = 500, overlap: int = 50) -> list[str]:
     """Divide el texto en trozos de chunk_size palabras con overlap de solapamiento."""
     words = text.split()
@@ -69,7 +77,7 @@ def ingest_10k(ticker: str, text: str) -> int:
     Retorna la cantidad de chunks guardados.
     """
     collection = _get_client().get_or_create_collection(
-        name=f"10k_{ticker.lower()}",
+        name=_collection_name(ticker),
         embedding_function=_get_embedding_fn(),
     )
 
@@ -93,7 +101,7 @@ def query_10k(ticker: str, question: str, n_results: int = 5) -> list[dict]:
     Retorna una lista de dicts con 'text' y 'chunk_index'.
     """
     collection = _get_client().get_or_create_collection(
-        name=f"10k_{ticker.lower()}",
+        name=_collection_name(ticker),
         embedding_function=_get_embedding_fn(),
     )
 
